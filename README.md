@@ -48,9 +48,10 @@ Rep.", "Turkiye" vs "Turkey").
 ### Gap-filling rule (WDI series)
 
 Per country per variable: interior gaps are linearly interpolated; trailing
-gaps (including most of 2025, which is still being reported) are
-extrapolated using the compound annual growth rate over the last available
-run of up to 3 points, floored at zero. Leading gaps (country didn't report
+gaps (including most of 2025, which is still being reported) are extrapolated
+using the compound annual growth rate over the last consecutive run of up to
+3 points. The rate is capped at +/-20% and applied for at most 3 years; later
+years carry the last estimate forward. Leading gaps (country didn't report
 yet / didn't exist) are left blank rather than backfilled. Every filled cell
 is flagged in a companion `*_estimated` boolean column in
 `data/interim/wdi_panel_filled.parquet`.
@@ -59,9 +60,9 @@ is flagged in a companion `*_estimated` boolean column in
 
 Run `src/validate_2021.py`. Headline results:
 
-- Corridor-level Pearson correlation: **0.965**
-- Total flows: our reconstruction **$756.5B** vs published **$781.1B** (**96.8%** of published total)
-- Country-total (amount received) correlation: **0.960**
+- Corridor-level Pearson correlation: **0.963**
+- Total flows: our reconstruction **$728.4B** vs published **$781.1B** (**93.3%** of published total)
+- Country-total (amount received) correlation: **0.957**
 - Full corridor-by-corridor diffs: `data/output/validation_2021_corridors.csv`
 - Country-level diffs: `data/output/validation_2021_by_country.csv`
 
@@ -75,6 +76,7 @@ black-box process from published notes, not bugs in the pipeline logic.
 ## Outputs (`data/output/`)
 
 - `bilateral_matrix_2000_2025.parquet` -- full panel: `host_iso3, home_iso3, year, remit_est_usd` (plus `UNALLOCATED` host rows)
+- `bilateral_matrix_2000_2025.csv` -- the same panel with country names and whole-dollar values
 - `country_received_2000_2025.csv` -- total received per home country per year
 - `country_sent_2000_2025.csv` -- total sent per host country per year
 - `yearly_summary_2000_2025.csv` -- global totals, % unallocated, corridor counts by year
@@ -114,6 +116,43 @@ python3 src/validate_2021.py            # corridor-level validation report
 python3 src/generate_all_years.py       # full 2000-2025 matrix + summaries
 ```
 
+To refresh WDI inputs through the economic-data server, flatten `get_series`
+responses into a CSV with `source, series_id, reference_period, value,
+fetched_at`, then run:
+
+```
+python3 src/import_economic_data.py path/to/economic_data_export.csv
+python3 src/load_wdi.py
+```
+
+The validated export is stored at
+`data/economic_data/worldbank_observations.csv` and takes precedence over the
+archived WDI JSON values. This makes the exact server observations used for a
+refresh reviewable and repeatable.
+
 Raw source files live in `data/raw/` (downloaded from World Bank WDI API,
 UN DESA, and the Wayback Machine mirror of KNOMAD's now-delinked files since
 the live knomad.org site no longer serves them post-shutdown).
+
+## Dashboard
+
+The standalone HTML dashboard compares the reconstruction with the last
+official 2021 release, ranks sending and receiving countries, provides a
+year-selectable regional Sankey, and charts global remittances in dollars and
+as a share of world GDP. Plotly and the compact chart data are embedded in the
+HTML, so the finished dashboard needs neither a server nor an internet
+connection.
+
+The Sankey uses fourteen nodes: seven sending regions and seven receiving
+regions. Each regional node names its two largest economies, ranked by 2024
+nominal GDP, without splitting those countries into additional nodes.
+
+```
+python3 -m pip install -r requirements.txt
+python3 dashboard/build_html.py
+```
+
+Then open `dashboard/remittance_dashboard.html` in a browser.
+
+The GDP denominator and country-region classifications used by the dashboard
+are tracked in `data/dashboard/`.

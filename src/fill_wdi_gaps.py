@@ -3,19 +3,32 @@
 Rule, applied per country per variable, on the 2000-2025 annual series:
   - Interior gaps: linear interpolation between the two nearest known points.
   - Trailing gaps (including 2025 for most countries): extrapolate using the
-    compound annual growth rate observed over the last available run of up to
-    3 known points, floored at zero. Falls back to flat carry-forward if only
-    one prior point exists.
+    compound annual growth rate observed over the last consecutive run of up
+    to 3 known points. The annual rate is capped at +/-20% and applied for at
+    most 3 years; later years carry the last estimate forward. Falls back to
+    flat carry-forward if only one consecutive prior point exists.
   - Leading gaps are left as NaN (country/series did not exist yet).
 """
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 
 INTERIM = Path(__file__).resolve().parents[1] / "data" / "interim"
 YEARS = list(range(2000, 2026))
 VARS = ["remit_inflow_usd", "remit_outflow_usd", "gni_pc_ppp_current_usd"]
+MAX_ABS_CAGR = 0.20
+MAX_TREND_YEARS = 3
+
+
+def _recent_consecutive_run(s: pd.Series, last_known: int, limit: int = 3) -> pd.Series:
+    """Return up to ``limit`` observations ending at ``last_known`` with no year gaps."""
+    years = [last_known]
+    while len(years) < limit:
+        previous = years[-1] - 1
+        if previous not in s.index or pd.isna(s.loc[previous]):
+            break
+        years.append(previous)
+    return s.loc[sorted(years)]
 
 
 def _fill_series(s: pd.Series) -> tuple[pd.Series, pd.Series]:
@@ -27,18 +40,19 @@ def _fill_series(s: pd.Series) -> tuple[pd.Series, pd.Series]:
 
     filled = s.interpolate(method="index", limit_area="inside")
 
-    first_known, last_known = known[known].index.min(), known[known].index.max()
+    last_known = known[known].index.max()
     if last_known < YEARS[-1]:
-        tail_known = s.loc[:last_known].dropna()
-        recent = tail_known.tail(3)
+        recent = _recent_consecutive_run(s, last_known)
         if len(recent) >= 2 and recent.iloc[0] > 0:
             n_periods = recent.index[-1] - recent.index[0]
             cagr = (recent.iloc[-1] / recent.iloc[0]) ** (1 / n_periods) - 1 if n_periods > 0 else 0.0
+            cagr = min(max(cagr, -MAX_ABS_CAGR), MAX_ABS_CAGR)
         else:
             cagr = 0.0
-        last_val = tail_known.iloc[-1]
+        last_val = recent.iloc[-1]
         for y in range(last_known + 1, YEARS[-1] + 1):
-            last_val = max(last_val * (1 + cagr), 0.0)
+            if y <= last_known + MAX_TREND_YEARS:
+                last_val = max(last_val * (1 + cagr), 0.0)
             filled.loc[y] = last_val
 
     estimated = filled.notna() & ~known
